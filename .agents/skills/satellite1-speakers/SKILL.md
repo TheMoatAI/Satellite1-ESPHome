@@ -165,6 +165,36 @@ Device logs require the API encryption key that Home Assistant set at adoption:
   docker-compose).
 - Mute state: `switch.*_mute_microphones` + `binary_sensor.*_button_left_hw_mute`.
 
+## Connection repair (2026-11-30): both units `unavailable` in HA
+
+Two independent causes can look identical from HA. Diagnose over USB serial
+(no HA key needed): `esphome logs <room.yaml> --device /dev/cu.usbmodem*`.
+Identify the unit from the log's `Local MAC` (`3C:0F:02:C2:F8:4C` = c2f84c,
+`3C:0F:02:C5:A9:AC` = c5a9ac) and hostname.
+
+- **WiFi auth flake**: `wifi_esp32: Disconnected ... reason='Auth Expired'`
+  repeated, then success on a later attempt (2026-11-30: c5a9ac failed twice,
+  connected ~35 min later with no changes). Suspect weak USB power — a
+  computer port negotiates only 5V/0.5A (`PD-Negotiaton failed. Staying with
+  default 5V supply`); retry before blaming the AP. Hummingbird is a Ubiquiti
+  AP (BSSID OUI A8:9C:6C), PrettyFlyForAWifi is the apartment-wide mesh.
+- **DHCP lease drift vs static HA hosts**: HA's esphome entries pin IPs
+  (`.206`/`.207`). If the unit comes back on a pool IP, everything stays
+  `unavailable` in HA even though the unit is fine (device IP shows in the
+  serial log right after `wifi: Connected`). Fix without reflash — drive
+  HA's esphome reconfigure flow over REST (state: 192.168.86.200:8123, token
+  in `HomeAutomation/.env`):
+  `POST /api/config/config_entries/flow` `{"handler":"esphome","entry_id":"<eid>"}`
+  (entry_ids in `homeai-voice-router:/config/.storage/core.config_entries`),
+  then `POST .../flow/<flow_id>` `{"host":"<new-ip>"}` →
+  `reconfigure_successful`. `.local` hostnames fail (`resolve_error`): the
+  flow resolves via aiodns, which ignores mDNS — use IPs. Long-term fix is
+  DHCP reservations in the UniFi app for both MACs.
+- Music playback needs no flash: `media_player.play_media` with an http
+  stream URL on `media_player.satellite1_*_media_player` works (SomaFM
+  verified 2026-11-30; supported_features includes PLAY_MEDIA +
+  BROWSE_MEDIA; fork ships `sendspin.media_player/media_source`).
+
 ## Firmware-change conventions
 
 - Per-room configs (`config/satellite1-livingroom.yaml`,
