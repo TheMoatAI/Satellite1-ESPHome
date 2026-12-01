@@ -83,9 +83,42 @@ cd /Users/chrisfarr/code/Satellite1-ESPHome
   direction that failed.
 - If an edit to an *included* file (`config/common/*`) isn't picked up, delete
   the `.esphome/` cache dir and rebuild — the validation cache can pin stale
-  included config.
+  included config. **Cost of that deletion (2026-11-14): a FULL ESP-IDF
+  rebuild (~15 min, 2100+ units), and the wake-word models re-download from
+  S3 — which can fail with `Connection reset by peer` and kill the
+  process.** If S3 resets, pre-seed the cache yourself:
+  `config/.esphome/micro_wake_word/<sha256(url)[:8]>/manifest.json` + the
+  model file named in the manifest (curl reaches S3 fine even when the
+  esphome client doesn't; key = sha256 of the model URL, first 8 hex chars).
 - WiFi model-manifest checks may warn `Connection reset by peer` and use cached
   wake-word files — harmless.
+
+## Announce-path traps (2026-11-14, hard-won)
+
+- **NEVER call `voice_assistant.stop` from media_player `on_announcement`.**
+  In the assist-satellite announce flow the VA itself streams the TTS
+  response into the announcement (VA `STREAMING_RESPONSE` → speaker_source
+  `ANNOUNCING`); stopping the VA aborts playback in ~20ms — ANNOUNCING →
+  IDLE, decode never runs, **no audio** (verified in device logs). This was
+  the intermittent "announce wedges silently" failure. Echo suppression for
+  the announcing unit stays on the gate's playing-window rule instead.
+- **HA sees NO state change during announcements** — the device publishes
+  `MEDIA_PLAYER_STATE_ANNOUNCING` (4) but HA's esphome media_player mapper
+  has no ANNOUNCING entry, so the entity stays `idle` and an HA automation
+  keyed on media_player state cannot detect replies. Key cross-unit logic
+  on the device (`homeassistant.service` calls) or the gate instead.
+- Cross-unit echo suppression: the announcing unit flips the sibling's
+  `capture_hold` switch via `homeassistant.service` in `on_announcement`;
+  its `on_state` keeper (`resume_capture_after_playback` in
+  voice_assistant.yaml) reopens capture 400ms after playback ends and
+  releases the sibling. Sibling entity ids live in the per-room yamls as
+  `sibling_capture_hold`.
+- New fork switches register with room-prefixed entity ids — but HA may
+  merge device name + area oddly (c2f84c's capture_hold first registered as
+  `switch.living_room_kitchen_satellite1_c2f84c_capture_hold`). Verify the
+  actual id after first registration and rename in the HA entity registry
+  (`config/entity_registry/update` with `new_entity_id`) rather than
+  reflashing.
 
 ## Device status and diagnostics
 
@@ -131,6 +164,36 @@ Device logs require the API encryption key that Home Assistant set at adoption:
   the kitchen unit's switch; see `homeai-voice-gate` env in HomeAutomation's
   docker-compose).
 - Mute state: `switch.*_mute_microphones` + `binary_sensor.*_button_left_hw_mute`.
+
+## Connection repair (2026-11-30): both units `unavailable` in HA
+
+Two independent causes can look identical from HA. Diagnose over USB serial
+(no HA key needed): `esphome logs <room.yaml> --device /dev/cu.usbmodem*`.
+Identify the unit from the log's `Local MAC` (`3C:0F:02:C2:F8:4C` = c2f84c,
+`3C:0F:02:C5:A9:AC` = c5a9ac) and hostname.
+
+- **WiFi auth flake**: `wifi_esp32: Disconnected ... reason='Auth Expired'`
+  repeated, then success on a later attempt (2026-11-30: c5a9ac failed twice,
+  connected ~35 min later with no changes). Suspect weak USB power — a
+  computer port negotiates only 5V/0.5A (`PD-Negotiaton failed. Staying with
+  default 5V supply`); retry before blaming the AP. Hummingbird is a Ubiquiti
+  AP (BSSID OUI A8:9C:6C), PrettyFlyForAWifi is the apartment-wide mesh.
+- **DHCP lease drift vs static HA hosts**: HA's esphome entries pin IPs
+  (`.206`/`.207`). If the unit comes back on a pool IP, everything stays
+  `unavailable` in HA even though the unit is fine (device IP shows in the
+  serial log right after `wifi: Connected`). Fix without reflash — drive
+  HA's esphome reconfigure flow over REST (state: 192.168.86.200:8123, token
+  in `HomeAutomation/.env`):
+  `POST /api/config/config_entries/flow` `{"handler":"esphome","entry_id":"<eid>"}`
+  (entry_ids in `homeai-voice-router:/config/.storage/core.config_entries`),
+  then `POST .../flow/<flow_id>` `{"host":"<new-ip>"}` →
+  `reconfigure_successful`. `.local` hostnames fail (`resolve_error`): the
+  flow resolves via aiodns, which ignores mDNS — use IPs. Long-term fix is
+  DHCP reservations in the UniFi app for both MACs.
+- Music playback needs no flash: `media_player.play_media` with an http
+  stream URL on `media_player.satellite1_*_media_player` works (SomaFM
+  verified 2026-11-30; supported_features includes PLAY_MEDIA +
+  BROWSE_MEDIA; fork ships `sendspin.media_player/media_source`).
 
 ## Firmware-change conventions
 
