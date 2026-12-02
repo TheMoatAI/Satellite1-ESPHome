@@ -152,11 +152,18 @@ voice_assistant:
         then:
           - lambda: id(voice_assistant_phase) = ${voice_assist_error_phase_id};
           - script.execute: control_leds
-    # Stop ducking audio.
-    - mixer_speaker.apply_ducking:
-        id: media_mixing_input
-        decibel_reduction: 0   # 0 dB means no reduction
-        duration: 1.0s
+    # Farr fork (2026-12-02, review): gate the error-path restore on the gate
+    # conversation too — a pipeline error mid-conversation should not un-duck
+    # the media for the rest of the turn (conversation_light's turn_off and
+    # the backstop handle the restore otherwise).
+    - if:
+        condition:
+          switch.is_off: conversation_light
+        then:
+          - mixer_speaker.apply_ducking:
+              id: media_mixing_input
+              decibel_reduction: 0   # 0 dB means no reduction
+              duration: 1.0s
 
   # Farr fork (2026-12-02): on_start no longer ducks. In continuous free-speech
   # capture the pipeline cycles constantly, so this re-applied a -20 dB media
@@ -308,6 +315,14 @@ script:
     mode: restart
     then:
       - delay: 30s
+      # Farr fork (2026-12-02, review): a gate conversation can outlast the
+      # 30 s delay, so wait for conversation_light to go off (max 120 s) before
+      # restoring. A stuck conversation_light caps the duck at 2 min and its
+      # LED ring stays visibly blue, so a crash is observable.
+      - wait_until:
+          condition:
+            switch.is_off: conversation_light
+          timeout: 120s
       - mixer_speaker.apply_ducking:
           id: media_mixing_input
           decibel_reduction: 0

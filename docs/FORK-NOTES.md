@@ -150,8 +150,10 @@ Treat the HA config-entry host mapping as authoritative for unit identity.
   media_player `on_state` restore keyed on conversation_light instead of the
   VA state; VA `on_start` duck removed, `on_end` restore made conditional on
   conversation_light; new `duck_backstop_restore` script (mode: restart,
-  30 s) re-armed on every duck so a missed restore can never wedge music
-  again. Wake-word-mode ducking (on_wake_word_detected) intentionally not
+  30 s delay, then waits up to 120 s for an active gate conversation) re-armed
+  on every duck so a missed restore can never wedge music again; timer ring
+  stops a pending backstop and its restore is conversation-gated; `on_error`
+  restore conversation-gated too (review pass, same day). Wake-word-mode ducking (on_wake_word_detected) intentionally not
   added — wake words are dormant; revisit if they re-enable. Joint diagnosis
   with the AgentSpace collab agent (thread `jinx-music`), who confirmed the
   upstream semantics (`is_running_or_continuous`, `start_trigger_` per cycle,
