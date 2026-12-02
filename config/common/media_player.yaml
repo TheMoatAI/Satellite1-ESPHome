@@ -96,15 +96,17 @@ media_player:
           id: media_mixing_input
           decibel_reduction: 20
           duration: 0.0s
+      # Farr fork (2026-12-02): re-arm the stuck-duck backstop on every duck.
+      - script.execute: duck_backstop_restore
 
-    # Restore audio ducking when not actively playing announcements or running voice assistant
+    # Restore media ducking when no gate conversation is active (Farr fork:
+    # conversation_light, not the VA lifecycle — see voice_assistant.yaml).
     on_state:
       - if:
           condition:
             and:
               - switch.is_off: timer_ringing
-              - not:
-                  voice_assistant.is_running:
+              - switch.is_off: conversation_light
               - not:
                   media_player.is_announcing: external_media_player
           then:
