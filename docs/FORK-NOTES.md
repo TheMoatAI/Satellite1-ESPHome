@@ -105,8 +105,13 @@ Two per-room configs exist, keyed to WiFi (not to current physical room):
 
 | Config | WiFi | Current device | Host | Notes |
 |---|---|---|---|---|
-| `config/satellite1-kitchen.yaml` | PrettyFlyForAWifi | `Satellite1 c2f84c` | `192.168.86.206` | physically in living room (2026-11-10); HA entity prefix `living_room_*` |
-| `config/satellite1-livingroom.yaml` | Hummingbird | `Satellite1 c5a9ac` | `192.168.86.207` | physically in kitchen (2026-11-10); HA entity prefix `kitchen_*` |
+| `config/satellite1-kitchen.yaml` | PrettyFlyForAWifi | `Satellite1 c2f84c` | `192.168.86.25` | physically in living room (2026-11-10); HA entity prefix `living_room_*` |
+| `config/satellite1-livingroom.yaml` | Hummingbird | `Satellite1 c5a9ac` | `192.168.86.246` | physically in kitchen (2026-11-10); HA entity prefix `kitchen_*` |
+
+Host IPs corrected 2026-12-02 against the HA esphome config entries
+(192.168.86.206/.207 are historical; the units moved to DHCP .25/.246).
+The HA config-entry host mapping is authoritative — re-verify there when
+flashing.
 
 Diffs between the two configs: WiFi credentials, `node_name`,
 `friendly_name`, and `mic_channels` (c2f84c=kitchen yaml→ch1,
@@ -132,6 +137,25 @@ Treat the HA config-entry host mapping as authoritative for unit identity.
   server-side (gate/orchestrator) concern, not firmware.
 
 ## Change log
+
+- 2026-12-02: Media duck re-scoped to gate conversations. The old VA-lifecycle
+  ducking (on_start -20 dB / on_end restore behind `wait_until: not
+  voice_assistant.is_running`) deadlocked in continuous free-speech capture:
+  on_start re-applied the duck on every pipeline cycle and the VA is
+  "running" between conversations, so music played permanently at -20 dB
+  (whisper-quiet at 100%) while TTS stayed loud — on BOTH units, surviving
+  reboots and a PSU swap. Confirmed empirically (capture off → ~+20 dB jump).
+  Fix: ducking follows `conversation_light` (the gate's per-conversation
+  switch) — turn_on ducks 20 dB (0.5s), turn_off restores 0 dB (0.5s);
+  media_player `on_state` restore keyed on conversation_light instead of the
+  VA state; VA `on_start` duck removed, `on_end` restore made conditional on
+  conversation_light; new `duck_backstop_restore` script (mode: restart,
+  30 s) re-armed on every duck so a missed restore can never wedge music
+  again. Wake-word-mode ducking (on_wake_word_detected) intentionally not
+  added — wake words are dormant; revisit if they re-enable. Joint diagnosis
+  with the AgentSpace collab agent (thread `jinx-music`), who confirmed the
+  upstream semantics (`is_running_or_continuous`, `start_trigger_` per cycle,
+  mixer duck persists until changed).
 
 - 2026-11-14: c5a9ac mic regression root-caused as BUILD DRIFT, not
   hardware — the unit still ran the pre-`mic_channels` ch1 build (the

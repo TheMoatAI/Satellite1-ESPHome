@@ -32,10 +32,10 @@ Config names are keyed to the **WiFi network the unit was flashed with**, not
 the room it currently sits in — the physical units have been swapped between
 rooms. Verify current location with the user before assuming.
 
-| HA device | Host IP | Flashed config | WiFi | Entity-ID prefix | As of 2026-11-10 |
+| HA device | Host IP | Flashed config | WiFi | Entity-ID prefix | As of 2026-12-02 |
 |---|---|---|---|---|---|
-| `Satellite1 c2f84c` | `192.168.86.206` | `config/satellite1-kitchen.yaml` | PrettyFlyForAWifi | `living_room_satellite1_c2f84c_*` (original enrollment) | physically in living room |
-| `Satellite1 c5a9ac` | `192.168.86.207` | `config/satellite1-livingroom.yaml` | Hummingbird | `kitchen_satellite1_c5a9ac_*` (original enrollment) | physically in kitchen |
+| `Satellite1 c2f84c` | `192.168.86.25` | `config/satellite1-kitchen.yaml` | PrettyFlyForAWifi | `living_room_satellite1_c2f84c_*` (original enrollment) | physically in living room |
+| `Satellite1 c5a9ac` | `192.168.86.246` | `config/satellite1-livingroom.yaml` | Hummingbird | `kitchen_satellite1_c5a9ac_*` (original enrollment) | physically in kitchen |
 
 Entity-ID prefixes are permanent (assigned at first enrollment) and do **not**
 track physical location. The HA→device host mapping is authoritative for "which
@@ -119,6 +119,22 @@ cd /Users/chrisfarr/code/Satellite1-ESPHome
   actual id after first registration and rename in the HA entity registry
   (`config/entity_registry/update` with `new_entity_id`) rather than
   reflashing.
+
+## Music is whisper-quiet at 100%? The duck ladder (2026-12-02)
+
+Media output crosses `media_mixing_input`, which carries a ducking target
+that persists until something changes it. As of the 2026-12-02 fix
+duck ownership is: `conversation_light` on = -20 dB (gate conversation),
+off/announcement-end/backstop = 0 dB; the `duck_backstop_restore` script
+(mode: restart, 30 s) guarantees recovery. If a unit STILL plays quiet:
+1. Check `switch.*_free_speech_capture` state and the light/switch states —
+   a pre-fix build (before 2026-12-02) ducks permanently in free-speech
+   mode; reflash both units for parity.
+2. `sensor.*_usb_c_power_supply` — a weak PD contract (5 V/0.5 A) keeps the
+   TAS2780 amp in low-power mode. Both units should read ≥ 1.5 A @ 20 V.
+3. Both media paths (MA SendSpin and direct ESPHome URL) share the chain —
+   if one is quiet, both are; TTS/announcements bypass the media duck and
+   are the loudness reference.
 
 ## Device status and diagnostics
 
