@@ -34,8 +34,17 @@ rooms. Verify current location with the user before assuming.
 
 | HA device | Host IP | Flashed config | WiFi | Entity-ID prefix | As of 2026-12-02 |
 |---|---|---|---|---|---|
-| `Satellite1 c2f84c` | `192.168.86.25` | `config/satellite1-kitchen.yaml` | PrettyFlyForAWifi | `living_room_satellite1_c2f84c_*` (original enrollment) | physically in living room |
-| `Satellite1 c5a9ac` | `192.168.86.246` | `config/satellite1-livingroom.yaml` | Hummingbird | `kitchen_satellite1_c5a9ac_*` (original enrollment) | physically in kitchen |
+| `Satellite1 c2f84c` | `192.168.86.25` | `config/satellite1-kitchen.yaml` | PrettyFlyForAWifi | `living_room_satellite1_c2f84c_*` (original enrollment) | physically in kitchen |
+| `Satellite1 c5a9ac` | `192.168.86.246` | `config/satellite1-livingroom.yaml` | Hummingbird | `kitchen_satellite1_c5a9ac_*` (original enrollment) | physically in living room |
+
+Room map verified by ear 2026-12-02 (TTS announce per unit, Chris identified
+the room): c2f84c = kitchen, c5a9ac = living room. The flashed config names
+and the Music Assistant player names match the rooms; the HA entity prefixes
+are crossed (the kitchen unit's entities still carry the `living_room_`
+prefix from first enrollment). To re-verify later, announce per unit and ask
+Chris — do NOT flash `conversation_light` for this: while free-speech capture
+is on, the ring stays dark in the waiting phase regardless of the switch, so
+a light-flash check can be invisible.
 
 Entity-ID prefixes are permanent (assigned at first enrollment) and do **not**
 track physical location. The HA→device host mapping is authoritative for "which
@@ -50,7 +59,7 @@ Stock FPH firmware builds report 2025.4.0.
 
 ```sh
 cd /Users/chrisfarr/code/Satellite1-ESPHome
-.venv/bin/esphome run config/satellite1-kitchen.yaml --device 192.168.86.206
+.venv/bin/esphome run config/satellite1-kitchen.yaml --device 192.168.86.25
 ```
 
 - OTA over WiFi; **no USB needed**. Compile is ~10–15 min cold (ESP-IDF) and
@@ -195,7 +204,7 @@ Identify the unit from the log's `Local MAC` (`3C:0F:02:C2:F8:4C` = c2f84c,
   default 5V supply`); retry before blaming the AP. Hummingbird is a Ubiquiti
   AP (BSSID OUI A8:9C:6C), PrettyFlyForAWifi is the apartment-wide mesh.
 - **DHCP lease drift vs static HA hosts**: HA's esphome entries pin IPs
-  (`.206`/`.207`). If the unit comes back on a pool IP, everything stays
+  (`.25`/`.246`). If the unit comes back on a pool IP, everything stays
   `unavailable` in HA even though the unit is fine (device IP shows in the
   serial log right after `wifi: Connected`). Fix without reflash — drive
   HA's esphome reconfigure flow over REST (state: 192.168.86.200:8123, token
@@ -226,9 +235,10 @@ Identify the unit from the log's `Local MAC` (`3C:0F:02:C2:F8:4C` = c2f84c,
 
 ## Voice-tier testing with the pair (speakers pointed at each other)
 
-The kitchen (`c5a9ac`, 192.168.86.207) and living-room (`c2f84c`, 192.168.86.206)
-units get physically aimed at each other for closed-loop audio tests: one unit
-plays TTS, the other's mic captures it. Driving entities over the HA REST API
+The kitchen (`c2f84c`, 192.168.86.25) and living-room (`c5a9ac`,
+192.168.86.246) units get physically aimed at each other for closed-loop
+audio tests: one unit plays TTS, the other's mic captures it. Driving
+entities over the HA REST API
 (token `HA_TOKEN`, HA on the Studio at 192.168.86.200:8123):
 
 - Play TTS on a unit: `POST /api/services/assist_satellite/announce`
