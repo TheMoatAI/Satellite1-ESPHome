@@ -112,7 +112,15 @@ voice_assistant:
   # owns echo suppression.
   noise_suppression_level: 0
   auto_gain: 0 dbfs
-  volume_multiplier: 1
+  # 2026-11-14: at stock 1x, HA's VAD never saw speech (start threshold 0.2):
+  # 1601 "VAD end of speech detection timed out after 15.0 seconds" in 6h —
+  # every turn waited out the full 15s window before STT (latency, utterance
+  # fragmentation, late echo flushes). The multiplier is applied server-side
+  # BEFORE the VAD (assist_pipeline process_enhance_audio: audioop.mul then
+  # enhance_chunk), so 4x (+12dB) feeds it the level it needs. STT quality
+  # re-laddered after flash; escalate to 6 (MWW's proven gain) if VAD still
+  # misses, drop to 2 per-unit if loud speech clips.
+  volume_multiplier: 4
   on_client_connected:
     - lambda: id(init_in_progress) = false;
     # Farr fork: default to stock wake-word mode; the free_speech_capture
@@ -144,18 +152,24 @@ voice_assistant:
         then:
           - lambda: id(voice_assistant_phase) = ${voice_assist_error_phase_id};
           - script.execute: control_leds
-    # Stop ducking audio.
-    - mixer_speaker.apply_ducking:
-        id: media_mixing_input
-        decibel_reduction: 0   # 0 dB means no reduction
-        duration: 1.0s
+    # Farr fork (2026-12-02, review): gate the error-path restore on the gate
+    # conversation too — a pipeline error mid-conversation should not un-duck
+    # the media for the rest of the turn (conversation_light's turn_off and
+    # the backstop handle the restore otherwise).
+    - if:
+        condition:
+          switch.is_off: conversation_light
+        then:
+          - mixer_speaker.apply_ducking:
+              id: media_mixing_input
+              decibel_reduction: 0   # 0 dB means no reduction
+              duration: 1.0s
 
-  # When the voice assistant starts: Play a wake up sound, duck audio.
-  on_start:
-    - mixer_speaker.apply_ducking:
-        id: media_mixing_input
-        decibel_reduction: 20   # Number of dB quieter; higher implies more quiet, 0 implies full volume
-        duration: 0.0s          # The duration of the transition (default is 0)
+  # Farr fork (2026-12-02): on_start no longer ducks. In continuous free-speech
+  # capture the pipeline cycles constantly, so this re-applied a -20 dB media
+  # duck on every cycle and on_end's restore could never run — music played
+  # whisper-quiet forever while TTS stayed loud. Ducking is owned by the
+  # conversation_light switch (gate-driven) and announcements instead.
   on_listening:
     - lambda: id(voice_assistant_phase) = ${voice_assist_waiting_for_command_phase_id};
     - script.execute: control_leds
@@ -187,14 +201,19 @@ voice_assistant:
           - script.execute: activate_stop_word_once
   # When the voice assistant ends ...
   on_end:
-    - wait_until:
-        not:
-          voice_assistant.is_running:
-    # Stop ducking audio.
-    - mixer_speaker.apply_ducking:
-        id: media_mixing_input
-        decibel_reduction: 0   # 0 dB means no reduction
-        duration: 1.0s
+    # Farr fork (2026-12-02): no wait_until here — in continuous free-speech
+    # capture the VA is always "running" between conversations, so the old
+    # wait deadlocked and the -20 dB duck never restored. Restore only when
+    # the gate has no active conversation so a multi-turn conversation keeps
+    # its duck until conversation_light turns off.
+    - if:
+        condition:
+          switch.is_off: conversation_light
+        then:
+          - mixer_speaker.apply_ducking:
+              id: media_mixing_input
+              decibel_reduction: 0   # 0 dB means no reduction
+              duration: 1.0s
     # Stop the script that would potentially enable the stop word if the response is longer than a second
     - script.stop: activate_stop_word_if_tts_step_is_long
     # Disable the stop word (If the tiemr is not ringing)
@@ -253,6 +272,65 @@ script:
                   switch.is_off: timer_ringing
                 then:
                   - micro_wake_word.disable_model: stop
+
+  # Farr fork: reopen free-speech capture after an announcement. The
+  # media_player on_announcement hook flips the sibling's capture_hold,
+  # whose turn_on_action stops the sibling's VA (the announcement must not
+  # be transcribed; its in-flight VAD window would hold the echo until the
+  # 15s VAD timeout). The announcing unit's own VA is never stopped here —
+  # see FORK-NOTES 2026-11-14 (2). This script reopens capture once the
+  # room settles and releases the sibling unit's capture hold so the pair
+  # resumes.
+  - id: resume_capture_after_playback
+    mode: restart
+    then:
+      - delay: 400ms
+      - if:
+          condition:
+            and:
+              - switch.is_on: free_speech_capture
+              - switch.is_off: capture_hold
+              - not:
+                  voice_assistant.is_running:
+              - not:
+                  media_player.is_announcing: external_media_player
+          then:
+            - voice_assistant.start_continuous
+            - homeassistant.service:
+                service: switch.turn_off
+                data:
+                  entity_id: ${sibling_capture_hold}
+
+  # Farr fork: watchdog for the capture hold — releases it if the announcing
+  # unit never does (reboot, crash, lost API). mode: restart re-arms on each
+  # new announcement.
+  - id: capture_hold_timeout
+    mode: restart
+    then:
+      - delay: 35s
+      - switch.turn_off: capture_hold
+
+  # Farr fork: backstop against stuck media ducks. Restores full media level
+  # ~30 s after the LAST duck application; mode: restart pushes the restore
+  # back while ducks keep coming. Guards the 2026-12-02 failure where a -20 dB
+  # duck survived every reboot (music whisper-quiet on both units).
+  - id: duck_backstop_restore
+    mode: restart
+    then:
+      - delay: 30s
+      # Farr fork (2026-12-02, review): a gate conversation can outlast the
+      # 30 s delay, so wait for conversation_light to go off (max 120 s) before
+      # restoring. A stuck conversation_light caps the duck at ~150 s (30 s
+      # delay + 120 s wait) and its LED ring stays visibly blue, so a crash
+      # is observable.
+      - wait_until:
+          condition:
+            switch.is_off: conversation_light
+          timeout: 120s
+      - mixer_speaker.apply_ducking:
+          id: media_mixing_input
+          decibel_reduction: 0
+          duration: 1.0s
 
 select:
   - platform: template
@@ -319,5 +397,35 @@ switch:
           red: 20%
           green: 60%
           blue: 100%
+      # Farr fork (2026-12-02): duck media for the duration of the gate-driven
+      # conversation, then restore on turn_off. Replaces the VA lifecycle
+      # ducking that deadlocked in continuous capture mode.
+      - mixer_speaker.apply_ducking:
+          id: media_mixing_input
+          decibel_reduction: 20
+          duration: 0.5s
+      - script.execute: duck_backstop_restore
     turn_off_action:
       - light.turn_off: voice_assistant_leds
+      - mixer_speaker.apply_ducking:
+          id: media_mixing_input
+          decibel_reduction: 0
+          duration: 0.5s
+
+  # Farr fork: capture hold. The sibling unit flips this on while IT is
+  # announcing, so this unit stays deaf to the reply instead of transcribing
+  # it cross-room. The announcing unit's resume keeper releases it at
+  # playback end + 400ms. The timeout script bounds a stuck hold (announcing
+  # unit reboots/dies mid-playback) to 35s — the gate caps replies at 30s.
+  - platform: template
+    id: capture_hold
+    name: "Capture hold"
+    icon: mdi:microphone-off
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    turn_on_action:
+      - voice_assistant.stop:
+      - script.execute: capture_hold_timeout
+    turn_off_action:
+      - script.execute: resume_capture_after_playback

@@ -105,8 +105,13 @@ Two per-room configs exist, keyed to WiFi (not to current physical room):
 
 | Config | WiFi | Current device | Host | Notes |
 |---|---|---|---|---|
-| `config/satellite1-kitchen.yaml` | PrettyFlyForAWifi | `Satellite1 c2f84c` | `192.168.86.206` | physically in living room (2026-11-10); HA entity prefix `living_room_*` |
-| `config/satellite1-livingroom.yaml` | Hummingbird | `Satellite1 c5a9ac` | `192.168.86.207` | physically in kitchen (2026-11-10); HA entity prefix `kitchen_*` |
+| `config/satellite1-kitchen.yaml` | PrettyFlyForAWifi | `Satellite1 c2f84c` | `192.168.86.25` | physically in living room (2026-11-10); HA entity prefix `living_room_*` |
+| `config/satellite1-livingroom.yaml` | Hummingbird | `Satellite1 c5a9ac` | `192.168.86.246` | physically in kitchen (2026-11-10); HA entity prefix `kitchen_*` |
+
+Host IPs corrected 2026-12-02 against the HA esphome config entries
+(192.168.86.206/.207 are historical; the units moved to DHCP .25/.246).
+The HA config-entry host mapping is authoritative — re-verify there when
+flashing.
 
 Diffs between the two configs: WiFi credentials, `node_name`,
 `friendly_name`, and `mic_channels` (c2f84c=kitchen yaml→ch1,
@@ -133,6 +138,27 @@ Treat the HA config-entry host mapping as authoritative for unit identity.
 
 ## Change log
 
+- 2026-12-02: Media duck re-scoped to gate conversations. The old VA-lifecycle
+  ducking (on_start -20 dB / on_end restore behind `wait_until: not
+  voice_assistant.is_running`) deadlocked in continuous free-speech capture:
+  on_start re-applied the duck on every pipeline cycle and the VA is
+  "running" between conversations, so music played permanently at -20 dB
+  (whisper-quiet at 100%) while TTS stayed loud — on BOTH units, surviving
+  reboots and a PSU swap. Confirmed empirically (capture off → ~+20 dB jump).
+  Fix: ducking follows `conversation_light` (the gate's per-conversation
+  switch) — turn_on ducks 20 dB (0.5s), turn_off restores 0 dB (0.5s);
+  media_player `on_state` restore keyed on conversation_light instead of the
+  VA state; VA `on_start` duck removed, `on_end` restore made conditional on
+  conversation_light; new `duck_backstop_restore` script (mode: restart,
+  30 s delay, then waits up to 120 s for an active gate conversation) re-armed
+  on every duck so a missed restore can never wedge music again; timer ring
+  stops a pending backstop and its restore is conversation-gated; `on_error`
+  restore conversation-gated too (review pass, same day). Wake-word-mode ducking (on_wake_word_detected) intentionally not
+  added — wake words are dormant; revisit if they re-enable. Joint diagnosis
+  with the AgentSpace collab agent (thread `jinx-music`), who confirmed the
+  upstream semantics (`is_running_or_continuous`, `start_trigger_` per cycle,
+  mixer duck persists until changed).
+
 - 2026-11-14: c5a9ac mic regression root-caused as BUILD DRIFT, not
   hardware — the unit still ran the pre-`mic_channels` ch1 build (the
   ch0-pinned livingroom build existed in `.esphome/build/satellite1/` but
@@ -146,6 +172,31 @@ Treat the HA config-entry host mapping as authoritative for unit identity.
   VAD threshold lowered to 0.15 in HomeAutomation's docker-compose (at
   stock mic gain, 0.3 VAD-trimmed ALL cross-unit speech to empty;
   full test strategy in HomeAutomation voice_router/scripts/TESTING.md).
+
+- 2026-11-14 (2): Far-field VAD fix + cross-unit echo hold. (a)
+  `volume_multiplier: 1 → 4` in voice_assistant.yaml — at stock 1x, HA's
+  microVAD never saw speech (start threshold 0.2): 1601 "VAD end of speech
+  detection timed out after 15.0 seconds" in 6h on the router, so every
+  turn waited out the full 15s window (latency, utterance fragmentation,
+  late echo flushes). The multiplier is applied server-side BEFORE the VAD
+  (assist_pipeline process_enhance_audio: audioop.mul → enhance_chunk), so
+  4x (+12dB) feeds it. Live-verified: turns now arrive every ~5s, room-
+  distance TV speech transcribes clean. (b) Cross-unit echo hold: a new
+  `capture_hold` template switch per unit; the ANNOUNCING unit flips the
+  sibling's hold ON via `homeassistant.service` in media_player
+  `on_announcement`, and its on_state keeper (`resume_capture_after_playback`)
+  reopens its own capture 400ms after playback ends and releases the
+  sibling. Sibling entity ids are the `sibling_capture_hold` substitution
+  in the per-room yamls. HA renames: c2f84c's hold registered as
+  `switch.living_room_kitchen_...` (device name + area merge) — renamed in
+  the HA entity registry to `switch.living_room_satellite1_c2f84c_capture_hold`
+  to match the firmware. (c) **Critical lesson: do NOT call
+  `voice_assistant.stop` from media_player `on_announcement`** — in the
+  assist-satellite announce flow the VA itself streams the TTS response
+  into the announcement; stopping it aborted playback in ~20ms
+  (ANNOUNCING → IDLE, no audio — this was the "announce wedges silently"
+  failure). Tried 2026-11-14, reverted same day; the announcing unit's
+  self-echo stays on the gate's playing-window rule.
 
 - 2026-11-11 (3): NS-level experiment — `noise_suppression_level: 2` showed
   no echo benefit (self-playback still transcribed at the 0.15 volume

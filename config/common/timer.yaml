@@ -28,11 +28,18 @@ switch:
             media_player.stop:
               announcement: true
               id: external_media_player
-      # Set back ducking ratio to zero
-      - mixer_speaker.apply_ducking:
-          id: media_mixing_input
-          decibel_reduction: 0
-          duration: 1.0s
+      # Set back ducking ratio to zero — Farr fork (2026-12-02, review):
+      # only when no gate conversation is active, so the timer end cannot
+      # un-duck a conversation's duck; conversation_light's turn_off and the
+      # backstop own that restore.
+      - if:
+          condition:
+            switch.is_off: conversation_light
+          then:
+            - mixer_speaker.apply_ducking:
+                id: media_mixing_input
+                decibel_reduction: 0
+                duration: 1.0s
       # Refresh the LED ring
       - script.execute: control_leds
     on_turn_on:
@@ -41,6 +48,9 @@ switch:
           id: media_mixing_input
           decibel_reduction: 20
           duration: 0.0s
+      # Farr fork (2026-12-02, review): stop a pending backstop so it cannot
+      # fire under the ring; the ring's own turn_off restore handles cleanup.
+      - script.stop: duck_backstop_restore
       # Enable stop wake word
       - micro_wake_word.enable_model: stop
       # Ring timer
