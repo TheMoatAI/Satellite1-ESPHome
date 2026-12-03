@@ -274,10 +274,13 @@ script:
                   - micro_wake_word.disable_model: stop
 
   # Farr fork: reopen free-speech capture after an announcement. The
-  # media_player on_announcement hook stops the VA (a reply's own playback
-  # must not be transcribed, and its in-flight window would hold the echo
-  # until the 15s VAD timeout); this reopens capture once the room settles
-  # and releases the sibling unit's capture hold so the pair resumes.
+  # media_player on_announcement hook flips the sibling's capture_hold,
+  # whose turn_on_action stops the sibling's VA (the announcement must not
+  # be transcribed; its in-flight VAD window would hold the echo until the
+  # 15s VAD timeout). The announcing unit's own VA is never stopped here —
+  # see FORK-NOTES 2026-11-14 (2). This script reopens capture once the
+  # room settles and releases the sibling unit's capture hold so the pair
+  # resumes.
   - id: resume_capture_after_playback
     mode: restart
     then:
@@ -317,8 +320,9 @@ script:
       - delay: 30s
       # Farr fork (2026-12-02, review): a gate conversation can outlast the
       # 30 s delay, so wait for conversation_light to go off (max 120 s) before
-      # restoring. A stuck conversation_light caps the duck at 2 min and its
-      # LED ring stays visibly blue, so a crash is observable.
+      # restoring. A stuck conversation_light caps the duck at ~150 s (30 s
+      # delay + 120 s wait) and its LED ring stays visibly blue, so a crash
+      # is observable.
       - wait_until:
           condition:
             switch.is_off: conversation_light
