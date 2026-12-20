@@ -9,7 +9,7 @@ substitutions:
   mic_channels: "1"
 
   # Deafen c5a9ac while this unit announces.
-  sibling_capture_hold: switch.kitchen_satellite1_c5a9ac_capture_hold
+  sibling_capture_hold: switch.living_room_satellite_capture_hold
 
 packages:
   satellite1: !include satellite1.yaml

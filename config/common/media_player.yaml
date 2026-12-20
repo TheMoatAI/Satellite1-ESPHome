@@ -88,10 +88,17 @@ media_player:
     # aborted playback in ~20ms (ANNOUNCING -> IDLE, no audio heard). The
     # announcing unit's self-echo stays on the gate's playing-window rule.
     on_announcement:
-      - homeassistant.service:
-          service: switch.turn_on
-          data:
-            entity_id: ${sibling_capture_hold}
+      # Deafen the sibling only while this unit's mics are live. A muted unit
+      # hosts no conversation (e.g. the e2e harness talker, which speaks test
+      # lines the sibling must hear); its announcements leave the sibling on.
+      - if:
+          condition:
+            switch.is_off: master_mute_switch
+          then:
+            - homeassistant.service:
+                service: switch.turn_on
+                data:
+                  entity_id: ${sibling_capture_hold}
       - mixer_speaker.apply_ducking:
           id: media_mixing_input
           decibel_reduction: 20
